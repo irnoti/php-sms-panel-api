@@ -2,6 +2,8 @@
 
 [![Packagist](https://img.shields.io/packagist/v/irnoti/php-sms-panel-api.svg)](https://packagist.org/packages/irnoti/php-sms-panel-api) [![tests](https://github.com/irnoti/php-sms-panel-api/actions/workflows/tests.yml/badge.svg)](https://github.com/irnoti/php-sms-panel-api/actions/workflows/tests.yml) [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.md)
 
+> **Looking for the whole irnoti API?** This package covers the SMS panel services only. The full SDK (SMS, OTP, email, push, voice/VoIP, AI, phonebook and more) is `irnoti/sdk` on Packagist: [packagist.org/packages/irnoti/sdk](https://packagist.org/packages/irnoti/sdk) · [source](https://github.com/irnoti/php-sdk) · `composer require irnoti/sdk`
+
 Framework-agnostic PHP SDK (ext-curl). On Laravel use [irnoti/laravel-sms-panel-api](https://github.com/irnoti/laravel-sms-panel-api), which adds the service provider, facade and config.
 
 ```bash
