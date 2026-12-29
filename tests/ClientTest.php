@@ -20,6 +20,38 @@ class ClientTest extends TestCase
         });
     }
 
+    public function test_a_short_429_is_waited_out_and_a_long_one_is_not(): void
+    {
+        foreach (['0' => 2, '3600' => 1] as $after => $expected) {
+            $calls = 0;
+            $api = new IrnotiClient('irn_test_x', 'https://irnoti.test/', transport: function () use (&$calls, $after) {
+                return ++$calls === 1 ? [429, '{}', ['retry-after' => (string) $after]] : [200, '{}', []];
+            });
+            try {
+                $api->sms()->send(lineId: 1, text: 'x', to: ['0912']);
+            } catch (IrnotiApiException) {
+            }
+            $this->assertSame($expected, $calls);
+        }
+    }
+
+    public function test_a_5xx_is_repeated_only_where_the_key_is_honoured(): void
+    {
+        foreach (['/sms/send' => 2, '/phonebook/groups' => 1] as $path => $expected) {
+            $calls = 0;
+            $api = new IrnotiClient('irn_test_x', 'https://irnoti.test/', transport: function () use (&$calls) {
+                $calls++;
+
+                return [503, '{}', []];
+            });
+            try {
+                $api->request('POST', $path, [], ['Idempotency-Key' => 'k1']);
+            } catch (IrnotiApiException) {
+            }
+            $this->assertSame($expected, $calls, $path);
+        }
+    }
+
     public function test_send_request_shape(): void
     {
         $r = $this->client(201, '{"batchId":"1","count":2,"totalPrice":"1960","replayed":false}')
