@@ -26,6 +26,12 @@ use Irnoti\Sdk\Resources\WalletResource;
  */
 class IrnotiClient
 {
+    /** The only POST endpoints where the server deduplicates on Idempotency-Key. */
+    private const IDEMPOTENT_PATHS = '#/v1/(sms/(send|pattern|sos)|project-sms/(send|pattern)|email/send|botbuilder/bots/[^/]+/(send|otp)|number-banks/send|video/jobs)(\?.*)?$#';
+
+    /** A 429 asking for a longer wait than this (seconds) is returned to the caller instead. */
+    private const MAX_RETRY_AFTER = 10;
+
     private const API_PREFIX = '/v1';
 
     /** @var callable */
@@ -106,19 +112,28 @@ class IrnotiClient
     private function send(string $method, string $url, array $headers, ?string $body, array $extra): array
     {
         $headers = $extra + $headers + ['Authorization' => 'Bearer ' . $this->apiKey, 'Accept' => 'application/json'];
-        // Only calls safe to repeat are retried: GETs and sends carrying an Idempotency-Key.
-        $attempts = 1 + ($method === 'GET' || isset($headers['Idempotency-Key']) ? $this->retries : 0);
+        // A network error or 5xx leaves the outcome unknown: only calls safe to repeat are sent again.
+        $repeatable = $method === 'GET' || $method === 'HEAD'
+            || (isset($headers['Idempotency-Key']) && preg_match(self::IDEMPOTENT_PATHS, $url) === 1);
+        $attempts = 1 + $this->retries;
 
         for ($i = 0; $i < $attempts; $i++) {
             try {
-                [$status, $raw] = ($this->transport)($method, $url, $headers, $body);
+                $res = ($this->transport)($method, $url, $headers, $body);
             } catch (\RuntimeException $e) {
-                if ($i === $attempts - 1) {
+                if (! $repeatable || $i === $attempts - 1) {
                     throw $e;
                 }
                 continue;
             }
-            if ($status >= 500 && $i < $attempts - 1) {
+            [$status, $raw] = $res;
+            // A rate-limited request never ran, so any method may be sent again.
+            $after = (string) ($res[2]['retry-after'] ?? '');
+            if ($status === 429 && $i < $attempts - 1 && ctype_digit($after) && (int) $after <= self::MAX_RETRY_AFTER) {
+                sleep((int) $after);
+                continue;
+            }
+            if ($status >= 500 && $repeatable && $i < $attempts - 1) {
                 continue;
             }
             if ($status < 200 || $status >= 300) {
@@ -134,7 +149,7 @@ class IrnotiClient
 
     /**
      * @param  array<string, string>  $headers
-     * @return array{0: int, 1: string}
+     * @return array{0: int, 1: string, 2: array<string, string>}
      */
     private function curlTransport(string $method, string $url, array $headers, ?string $body): array
     {
@@ -143,7 +158,14 @@ class IrnotiClient
         foreach ($headers as $k => $v) {
             $lines[] = "{$k}: {$v}";
         }
+        $received = [];
         curl_setopt_array($ch, [
+            CURLOPT_HEADERFUNCTION => static function ($handle, string $line) use (&$received): int {
+                [$name, $value] = array_pad(explode(':', $line, 2), 2, '');
+                $received[strtolower(trim($name))] = trim($value);
+
+                return strlen($line);
+            },
             CURLOPT_CUSTOMREQUEST => $method,
             CURLOPT_HTTPHEADER => $lines,
             CURLOPT_RETURNTRANSFER => true,
@@ -161,6 +183,6 @@ class IrnotiClient
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         curl_close($ch);
 
-        return [$status, (string) $raw];
+        return [$status, (string) $raw, $received];
     }
 }
